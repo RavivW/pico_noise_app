@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Measurement data produced by the app (keep out of the repo)
+noise_*.txt
+gnd_*.txt
+calibration_gain.txt
+band_noise_summary.txt
+PicoNoise/
+
+# Editors / backups
+*.bak
+.vscode/
+.idea/
