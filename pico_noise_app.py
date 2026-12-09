@@ -3,7 +3,7 @@
 """
 PicoScope noise-measurement application
 =======================================
-Scope : PicoScope 4262 / 4264 class (2 ch, 16 bit, 5 MHz)  - driver ps4000 (the 4262/4264 does not work with ps4000a)
+Scope : PicoScope 4262 / 4264 class (2 ch, 16 bit, 5 MHz)  - driver ps4000 or ps4000a
 Stage 1: amplifier gain-vs-frequency calibration (sine sweep, CH1 = after amp, CH2 = direct)
 Stage 2: noise density measurement (auto range + offset, 10 consecutive measurements)
 Stage 3: analysis (display, average / gain, band noise with excluded frequencies)
@@ -1691,17 +1691,29 @@ def main_gui():
             self.plot3 = PlotBox(right)
             self.plot3.pack(side="top", fill="both", expand=True)
             self.plot3.canvas.mpl_connect("button_press_event", self._cursor_click)
-            cbx = ttk.LabelFrame(right, text="Cursors (left click on the graph = A, right click = B; not while zoom/pan is active)")
+            self.plot3.canvas.mpl_connect("scroll_event", self._wheel_zoom)
+            self._auto_lims = None
+            self._reset_view = False
+            self._cur_after = None
+            cbx = ttk.LabelFrame(right, text="Cursors (left click on the graph = A, right click = B; mouse wheel over "
+                                             "A / B = move [Shift = coarse, Ctrl = fine]; wheel on graph = zoom "
+                                             "[Ctrl = X only, Shift = Y only])")
             cbx.pack(side="top", fill="x")
             self.cur_a_v, self.cur_b_v = tk.StringVar(value=""), tk.StringVar(value="")
             ttk.Label(cbx, text="A [Hz]").pack(side="left", padx=(4, 1))
-            ttk.Entry(cbx, textvariable=self.cur_a_v, width=10).pack(side="left")
+            ea = ttk.Entry(cbx, textvariable=self.cur_a_v, width=10)
+            ea.pack(side="left")
             ttk.Label(cbx, text="B [Hz]").pack(side="left", padx=(8, 1))
-            ttk.Entry(cbx, textvariable=self.cur_b_v, width=10).pack(side="left")
+            eb = ttk.Entry(cbx, textvariable=self.cur_b_v, width=10)
+            eb.pack(side="left")
+            for ew, var in ((ea, self.cur_a_v), (eb, self.cur_b_v)):
+                for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                    ew.bind(seq, lambda e, v=var: self._cursor_wheel(e, v))
             self.cur_ex = tk.BooleanVar(value=True)
             ttk.Checkbutton(cbx, text="use exclusions of the band panel", variable=self.cur_ex).pack(side="left", padx=8)
             ttk.Button(cbx, text="Apply", command=self.draw_analysis).pack(side="left", padx=2)
             ttk.Button(cbx, text="Clear", command=self.cur_clear).pack(side="left", padx=2)
+            ttk.Button(cbx, text="Reset view", command=self.reset_view).pack(side="left", padx=2)
             curbox = ttk.LabelFrame(right, text="Results between cursors")
             curbox.pack(side="top", fill="x", pady=(4, 2))
             # fixed header line: one fixed place for A, B, delta and the band
@@ -2040,6 +2052,66 @@ def main_gui():
             self.cur_b_v.set("")
             self.draw_analysis()
 
+        def reset_view(self):
+            self._reset_view = True
+            self.draw_analysis()
+
+        def _cursor_wheel(self, e, var):
+            """Mouse wheel over the A / B entry: move that cursor (multiplicative steps)."""
+            num = getattr(e, "num", 0)
+            if num == 4:
+                step = 1
+            elif num == 5:
+                step = -1
+            else:
+                step = 1 if getattr(e, "delta", 0) > 0 else -1
+            st = getattr(e, "state", 0)
+            rate = 0.10 if st & 0x1 else (0.002 if st & 0x4 else 0.02)      # Shift coarse, Ctrl fine
+            try:
+                x = float(var.get())
+                if x <= 0:
+                    raise ValueError
+            except ValueError:
+                x0, x1 = self.plot3.ax.get_xlim()                           # empty: start at the view centre
+                x = math.sqrt(max(x0, 1e-12) * max(x1, 1e-12))
+            var.set(f"{x * (1.0 + rate) ** step:.6g}")
+            if self._cur_after is not None:                                 # debounce the redraw
+                try:
+                    self.after_cancel(self._cur_after)
+                except Exception:
+                    pass
+            self._cur_after = self.after(40, self.draw_analysis)
+            return "break"
+
+        @staticmethod
+        def _zoom_lim(lim, c, k, log):
+            lo, hi = lim
+            if log and lo > 0 and hi > 0 and c > 0:
+                lc = math.log(c)
+                return (math.exp(lc + (math.log(lo) - lc) * k), math.exp(lc + (math.log(hi) - lc) * k))
+            return (c + (lo - c) * k, c + (hi - c) * k)
+
+        def _wheel_zoom(self, ev):
+            """Mouse wheel on the graph: zoom XY; Ctrl = X only; Shift = Y only. Centred on the pointer."""
+            ax = self.plot3.ax
+            if ev.inaxes is None or ev.x is None:
+                return
+            gev = getattr(ev, "guiEvent", None)
+            st = getattr(gev, "state", 0) if gev is not None else 0
+            key = (ev.key or "")
+            ctrl = "control" in key or "ctrl" in key or bool(st & 0x4)
+            shift = "shift" in key or bool(st & 0x1)
+            try:
+                xc, yc = ax.transData.inverted().transform((ev.x, ev.y))
+            except Exception:
+                return
+            k = 0.8 ** (1 if ev.button == "up" else -1)
+            if not shift:                                                    # plain wheel or Ctrl -> X
+                ax.set_xlim(self._zoom_lim(ax.get_xlim(), xc, k, ax.get_xscale() == "log"))
+            if not ctrl:                                                     # plain wheel or Shift -> Y
+                ax.set_ylim(self._zoom_lim(ax.get_ylim(), yc, k, ax.get_yscale() == "log"))
+            self.plot3.canvas.draw_idle()
+
         def _cursor_click(self, ev):
             tb = getattr(self.plot3.canvas, "toolbar", None)
             if tb is not None and str(getattr(tb, "mode", "")) != "":
@@ -2210,6 +2282,13 @@ def main_gui():
 
         def draw_analysis(self):
             ax = self.plot3.ax
+            sig = (tuple(self._sel()), self.unit.get())
+            keep = None
+            if (not self._reset_view and self._auto_lims is not None and getattr(self, "_view_sig", None) == sig
+                    and self._auto_lims != (ax.get_xlim(), ax.get_ylim())):
+                keep = (ax.get_xlim(), ax.get_ylim())                       # user zoomed / panned: keep the view
+            self._reset_view = False
+            self._view_sig = sig
             for extra in list(self.plot3.fig.axes):
                 if extra is not ax:
                     extra.remove()
@@ -2254,6 +2333,10 @@ def main_gui():
             if ax.get_legend_handles_labels()[0]:
                 ax.legend(fontsize=7)
             self._draw_cursors(ax, sc, power, ses)
+            self._auto_lims = (ax.get_xlim(), ax.get_ylim())
+            if keep:
+                ax.set_xlim(keep[0])
+                ax.set_ylim(keep[1])
             self.plot3.draw()
 
         def do_band_all(self):

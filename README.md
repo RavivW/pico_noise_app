@@ -15,6 +15,17 @@ low-noise amplifier with a PicoScope 4262/4264-class scope (2 channels, 16 bit, 
    excluded ranges (e.g. mains harmonics), two cursors with a fixed results table, and
    loading/saving of complete measurement sets.
 
+### Analysis graph controls
+
+| Action | Result |
+|---|---|
+| Left / right click on the graph | set cursor A / B |
+| Mouse wheel over the A or B frequency box | move that cursor (2 % per notch; **Shift** = 10 %, **Ctrl** = 0.2 %) |
+| Mouse wheel on the graph | zoom X and Y around the pointer |
+| **Ctrl** + wheel on the graph | zoom X only |
+| **Shift** + wheel on the graph | zoom Y only |
+| Reset view button | back to the automatic view (the view is kept while cursors move) |
+
 ## Requirements
 
 - Python 3.9+ with tkinter
