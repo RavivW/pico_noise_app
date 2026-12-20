@@ -777,7 +777,8 @@ def adapt_point(scope, gen, f, p: CalParams, st, stop, log):
         fa = gen.set_sine(f, amp) or f
         st["fa"] = fa
         if not scope.is_sim:
-            time.sleep(settle)
+            if stop.wait(settle):                  # interruptible by the Stop button
+                raise StopRequested()
         # n_avg short captures are averaged already when deciding the generator level
         m = n_avg_for(p, f) if f >= p.f_avg_low else 1
         pk1 = pk2 = 0.0
@@ -850,7 +851,8 @@ def measure_gain_point(scope, gen, f, p: CalParams, st, stop, log):
     amp, r1, r2, limited = st["amp"], st["r1"], st["r2"], st.get("limited", "")
     fa = gen.set_sine(f, amp) or f
     if not scope.is_sim:
-        time.sleep(max(p.settle_s, gen.min_settle_s))
+        if stop.wait(max(p.settle_s, gen.min_settle_s)):
+            raise StopRequested()
     # --- averaged measurement
     G, A1, A2, E1, E2 = [], [], [], [], []
     fs_act = None
@@ -1589,7 +1591,7 @@ def main_gui():
             ttk.Label(left, text="Wiring: generator -> (divider) -> split:\nCH2 directly and amplifier -> CH1\nGenerator amplitude is adjusted automatically",
                       foreground="gray").grid(row=14, column=0, columnspan=2, pady=5)
             ttk.Button(left, text="Start calibration", command=self.start_cal).grid(row=15, column=0, columnspan=2, pady=3, sticky="ew")
-            ttk.Button(left, text="Stop", command=lambda: self.stop.set()).grid(row=16, column=0, columnspan=2, sticky="ew")
+            ttk.Button(left, text="Stop", command=self.stop_clicked).grid(row=16, column=0, columnspan=2, sticky="ew")
             self.p1 = ttk.Progressbar(left, length=180)
             self.p1.grid(row=17, column=0, columnspan=2, pady=5)
             ttk.Label(left, text="Y axis:").grid(row=18, column=0)
@@ -1632,7 +1634,7 @@ def main_gui():
             ttk.Label(left, text="Signal noise: measurement point -> amplifier -> CH1\nGND NOISE: short the amplifier input",
                       foreground="gray").grid(row=13, column=0, columnspan=2, pady=5)
             ttk.Button(left, text="Start noise measurement", command=self.start_noise).grid(row=14, column=0, columnspan=2, sticky="ew")
-            ttk.Button(left, text="Stop", command=lambda: self.stop.set()).grid(row=15, column=0, columnspan=2, sticky="ew", pady=2)
+            ttk.Button(left, text="Stop", command=self.stop_clicked).grid(row=15, column=0, columnspan=2, sticky="ew", pady=2)
             self.p2 = ttk.Progressbar(left, length=180)
             self.p2.grid(row=16, column=0, columnspan=2, pady=5)
             self.n_cd = ttk.Label(left, text="", font=("Segoe UI", 12, "bold"), foreground="#b00020")
@@ -1800,6 +1802,11 @@ def main_gui():
             self.scope = self.gen = None
             self.status.config(text="not connected", foreground="gray")
 
+        def stop_clicked(self):
+            self.stop.set()
+            if self.worker and self.worker.is_alive():
+                self.log("Stop requested - finishing the current step, a new run can start when it says 'Stopped by user'")
+
         def _close(self):
             self.stop.set()
             self.disconnect()
@@ -1900,6 +1907,9 @@ def main_gui():
                 messagebox.showerror("Parameters", "Invalid number")
                 return
             ses = self.session.get()
+            if self.scope and not (self.worker and self.worker.is_alive()):
+                self.cal_rows = []                 # new calibration: clear the old graph at once
+                self._draw_cal()
 
             def job():
                 run_calibration(self.scope, self.gen, p, ses, self.log, lambda x: self.q.put(("p1", x)),
