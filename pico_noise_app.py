@@ -1959,6 +1959,7 @@ def main_gui():
                     ax.legend(fontsize=8)
             ax.set_xlabel("Frequency [Hz]")
             ax.set_ylabel(self.c_y.get())
+            ax.ticklabel_format(axis="y", useOffset=False, style="plain")   # no "+1e-5" offset text on the Y axis
             ax.grid(True, which="both", alpha=0.3)
             self.plot1.draw()
 
